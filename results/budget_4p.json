@@ -1,0 +1,62 @@
+{
+ "first_seed": 1000000,
+ "results": [
+  {
+   "strategy": "rollout-quick",
+   "field": "careful",
+   "players": 4,
+   "games": 400,
+   "per_round": 7.906443618339529,
+   "per_round_ci": 0.3457411334896386,
+   "per_game": 31.9025,
+   "per_game_ci": 1.5776050055176498,
+   "win_rate": 0.64875,
+   "win_rate_ci": 0.05090502619505457,
+   "finish": 1.46,
+   "round_p95": 21.0,
+   "round_worst5": 25.175,
+   "round_max": 34,
+   "ms_per_decision": 3.5930117139257876,
+   "vs_reference": 0.0,
+   "vs_reference_ci": 0.0
+  },
+  {
+   "strategy": "careful",
+   "field": "careful",
+   "players": 4,
+   "games": 400,
+   "per_round": 13.074004975124378,
+   "per_round_ci": 0.18742020582900862,
+   "per_game": 52.5575,
+   "per_game_ci": 1.750555639668662,
+   "win_rate": 0.25,
+   "win_rate_ci": 0.0,
+   "finish": 2.5,
+   "round_p95": 31.0,
+   "round_worst5": 35.95,
+   "round_max": 57,
+   "ms_per_decision": 0.009436665253933236,
+   "vs_reference": 5.167561356784849,
+   "vs_reference_ci": 0.37093957382551485
+  },
+  {
+   "strategy": "rollout-standard",
+   "field": "careful",
+   "players": 4,
+   "games": 400,
+   "per_round": 6.938697318007663,
+   "per_round_ci": 0.29772685130349275,
+   "per_game": 27.165,
+   "per_game_ci": 1.2951869895029744,
+   "win_rate": 0.71125,
+   "win_rate_ci": 0.04260564380265112,
+   "finish": 1.37875,
+   "round_p95": 19.0,
+   "round_worst5": 23.0,
+   "round_max": 38,
+   "ms_per_decision": 25.474079151352463,
+   "vs_reference": -0.967746300331866,
+   "vs_reference_ci": 0.36357464476556806
+  }
+ ]
+}
