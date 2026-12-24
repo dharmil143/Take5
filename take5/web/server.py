@@ -5,6 +5,7 @@ Standard library only. Listens on this computer alone.
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import re
 import threading
@@ -20,6 +21,9 @@ FILES = {
     "/": ("index.html", "text/html"), "/app.css": ("app.css", "text/css"),
     "/tokens.css": ("tokens.css", "text/css"), "/base.css": ("base.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
+    # Only used when the page is hosted without this server:
+    "/worker.js": ("worker.js", "text/javascript"), "/engine.js": ("engine.js", "text/javascript"),
+    "/weights.js": ("weights.js", "text/javascript"),
 }
 MAX_BODY = 64 * 1024
 MAX_GAMES = 50
@@ -112,7 +116,10 @@ def make_handler(app: App):
             path = self.path.split("?")[0]
             if path in FILES:
                 name, kind = FILES[path]
-                return self._send(200, (STATIC / name).read_bytes(), kind)
+                data = (STATIC / name).read_bytes()
+                if path == "/":
+                    data = data.replace(b'"take5-engine" content="browser"', b'"take5-engine" content="server"')
+                return self._send(200, data, kind)
             self._api("GET")
 
         def do_POST(self):
@@ -143,9 +150,15 @@ def main() -> None:
     p.add_argument("--records", type=Path, default=Path("data/human_games.jsonl"),
                    help="where games are saved when a player opts in")
     a = p.parse_args()
+    try:
+        server = Server(("127.0.0.1", a.port), make_handler(App(a.records)))
+    except OSError as e:
+        if e.errno != errno.EADDRINUSE:
+            raise
+        p.error(f"port {a.port} is in use, perhaps by Take 5 in another window. "
+                f"Stop that one, or add --port {a.port + 1}.")
     print("Preparing the solver (the first time takes a little longer)...", flush=True)
     warm_up()
-    server = Server(("127.0.0.1", a.port), make_handler(App(a.records)))
     url = f"http://127.0.0.1:{server.server_port}/"
     print(f"Take 5 is ready at {url}  (Ctrl+C stops it)", flush=True)
     if not a.no_open:

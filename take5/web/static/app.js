@@ -23,7 +23,9 @@ function h(tag, props = {}, ...kids) {
   return el;
 }
 
-async function api(path, body) {
+const local = document.querySelector('meta[name="take5-engine"]').content === 'browser';
+
+async function fromServer(path, body) {
   let res;
   try {
     res = await fetch(path, body && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -33,6 +35,48 @@ async function api(path, body) {
   const data = await res.json();
   if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;
+}
+
+// The same requests, answered by the engine in a background thread. The game
+// is kept in this browser, so a reload picks it up again.
+const engine = {
+  waiting: new Map(), next: 0,
+  ask(path, body) {
+    if (!this.worker) {
+      this.worker = new Worker(new URL('worker.js', import.meta.url), { type: 'module' });
+      this.worker.onmessage = ({ data }) => {
+        const job = this.waiting.get(data.id);
+        this.waiting.delete(data.id);
+        if (data.error) job.reject(Object.assign(new Error(data.error), { status: data.status })); else job.resolve(JSON.parse(data.json));
+      };
+      this.worker.onerror = () => {
+        this.waiting.forEach((job) => job.reject(new Error('The game engine could not start. Reload the page, or try a newer browser.')));
+        this.waiting.clear();
+        this.worker = null;
+      };
+      const save = store.get('take5.save');
+      if (save) this.ask('/api/restore', save);
+    }
+    return new Promise((resolve, reject) => {
+      const id = this.next++;
+      this.waiting.set(id, { resolve, reject });
+      this.worker.postMessage({ id, path, body });
+    });
+  },
+};
+async function fromBrowser(path, body) {
+  const data = await engine.ask(path, body);
+  if (data.save) store.set('take5.save', data.save);
+  if (data.finished) store.set('take5.records', [...(store.get('take5.records') ?? []), data.finished]);
+  return data;
+}
+const api = local ? fromBrowser : fromServer;
+
+function downloadRecords() {
+  const lines = store.get('take5.records').map((r) => `${JSON.stringify(r)}\n`);
+  const link = h('a', { href: URL.createObjectURL(new Blob(lines, { type: 'application/x-ndjson' })), download: 'take5-games.jsonl' });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
 // Rendering replaces the page body; keyboard focus follows by data-key.
@@ -201,6 +245,7 @@ const play = {
   promptText() {
     const s = this.state;
     if (s.phase === 'row') return [`Your ${s.played[0]} is lower than every row`, 'Choose a row to collect. Your card starts it again.'];
+    if (this.busy && !this.loading && s.phase === 'card') return ['The others are choosing', 'Everyone reveals at once.'];
     if (s.phase === 'round') return [`Round ${s.round} is over`, `You took ${pts(s.players[0].round)}. The game ends when someone reaches ${s.limit}.`];
     if (s.phase === 'over') {
       const low = Math.min(...s.players.map((p) => p.score));
@@ -255,6 +300,7 @@ const play = {
   setupView() {
     const set = this.setup;
     const on = this.state && this.state.phase !== 'over';
+    const saved = local ? (store.get('take5.records') ?? []).length : 0;
     return h('div', { class: 'setup' },
       h('form', { class: 'stack', onsubmit: (e) => { e.preventDefault(); this.last = null; this.start(); } },
         h('h1', {}, 'Collect as few points as you can'),
@@ -262,11 +308,12 @@ const play = {
         segment('level', 'Opponents', [['easy', 'Easy'], ['medium', 'Medium'], ['hard', 'Hard']], set.level, (v) => { set.level = v; render(); }),
         h('p', { class: 'small quiet' }, LEVELS[set.level]),
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: set.record, onchange: (e) => { set.record = e.target.checked; } }),
-          h('span', {}, 'Save finished games on this computer', h('br'), h('span', { class: 'small quiet' }, 'They show how the solver does against people. Nothing is sent anywhere.'))),
+          h('span', {}, local ? 'Save finished games in this browser' : 'Save finished games on this computer', h('br'), h('span', { class: 'small quiet' }, 'They show how the solver does against people. Nothing is sent anywhere.'))),
         errorView(this.error),
         h('div', { class: 'actions' },
           h('button', { class: 'btn btn--primary', type: 'submit', 'data-key': 'start', disabled: this.busy }, this.busy ? 'Dealing…' : 'Deal the cards'),
-          on && h('button', { class: 'btn', type: 'button', onclick: () => { this.settingUp = false; render(); } }, 'Back to your game'))),
+          on && h('button', { class: 'btn', type: 'button', onclick: () => { this.settingUp = false; render(); } }, 'Back to your game'),
+          saved > 0 && h('button', { class: 'btn', type: 'button', onclick: downloadRecords }, `Download ${saved} saved ${saved === 1 ? 'game' : 'games'}`))),
       h('section', { class: 'panel stack' }, h('h2', {}, 'How it works'),
         h('ol', { class: 'rules' },
           h('li', {}, 'Everyone picks a card in secret, then all are revealed.'),

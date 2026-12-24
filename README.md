@@ -28,6 +28,16 @@ start compiles the solver and takes longer.
 Games in progress are lost when the server stops. The font loads from
 Fontshare; offline, the page falls back to a system font.
 
+### Without Python: GitHub Pages
+
+`take5/web/static` is also a complete static site. There the engine runs in the
+visitor's browser (`engine.js`), and games are saved in that browser. Every push
+to `main` tests and publishes it through `.github/workflows/pages.yml`, once
+**Settings > Pages > Source** is set to **GitHub Actions**.
+
+`engine.js` is a port; Python is the reference. `tests/test_port.py` (needs
+Node.js) checks that both give the same decisions and numbers.
+
 ## Ask about a position in the terminal
 
 ```bash
@@ -66,7 +76,7 @@ independent exact solver on small decks.
 | `take5/belief` | Sampling of opponents' hidden hands, weighted by their past plays |
 | `take5/solver` | Rollout solver and explanations |
 | `take5/evaluation` | Duplicate-deal tournaments and statistics |
-| `take5/web` | Local server, interactive sessions and the browser app |
+| `take5/web` | Local server, the browser app and its JavaScript engine |
 
 ## How the solver decides
 
