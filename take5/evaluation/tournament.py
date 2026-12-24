@@ -25,14 +25,18 @@ MIXED = ("random", "greedy", "careful", "planner")
 
 
 def make_agent(name: str):
-    """'greedy', 'rollout-standard', 'rollout-2000', 'rollout-2000-planner' (base)."""
+    """A policy name, or 'rollout-<budget>' with optional settings, for example
+    'rollout-500+guesses=16+slip=0.3+mix=strong+base=strategic'."""
     if name in POLICIES:
         return PolicyAgent(name)
-    kind, budget, *base = name.split("-")
-    if kind != "rollout" or len(base) > 1:
+    head, *extra = name.split("+")
+    kind, _, budget = head.partition("-")
+    if kind != "rollout":
         raise ValueError(f"unknown strategy {name!r}")
     b = BUDGETS[budget] if budget in BUDGETS else Budget(int(budget))
-    return RolloutSolver(b, base=base[0] if base else "careful", name=name)
+    casts = {"guesses": int, "slip": float, "mix": str, "base": str}
+    opts = {k: casts[k](v) for k, v in (e.split("=") for e in extra)}
+    return RolloutSolver(b, name=name, **opts)
 
 
 def field_names(field: str, count: int, seed: int) -> list[str]:
@@ -67,8 +71,8 @@ def _job(args):
     me = _Timed(make_agent(strategy))
     others = [make_agent(n) for n in field_names(field, players - 1, seed)]
     for seat in range(players):
-        agents = others[:seat] + [me] + others[seat:]
-        totals, rounds = play_game(agents, seed)
+        if seat == 0 or strategy != field:  # copies of itself: every seating is the same game
+            totals, rounds = play_game(others[:seat] + [me] + others[seat:], seed)
         mine = totals[seat]
         best = min(totals)
         ahead = sum(t < mine for t in totals)

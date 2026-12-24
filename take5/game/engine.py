@@ -12,6 +12,11 @@ from .rng import derive_seed
 Rows = tuple[tuple[int, ...], ...]
 
 
+def rows_table(rows: Rows) -> np.ndarray:
+    """Rows in the compact (end, length, penalty) form the kernel uses."""
+    return np.array([(r[-1], len(r), sum(int(BULLS[c]) for c in r)) for r in rows], dtype=np.int64)
+
+
 @dataclass(frozen=True)
 class Observation:
     """Everything one player legitimately knows (perfect card memory assumed)."""
@@ -23,6 +28,7 @@ class Observation:
     seat: int = 0
     scores: tuple[int, ...] = ()  # totals including this round so far
     history: tuple[tuple[int, ...], ...] = ()  # history[t][seat] = card
+    past_rows: tuple[Rows, ...] = ()  # rows at the start of each turn in history
     deck: int = DECK
 
     def __post_init__(self):
@@ -39,16 +45,15 @@ class Observation:
             raise ValueError("a hand card has already been played")
         if any(not 1 <= c <= self.deck for c in (*self.seen, *self.hand)):
             raise ValueError(f"cards must be between 1 and {self.deck}")
+        if len(self.past_rows) not in (0, len(self.history)):
+            raise ValueError("past_rows must match history")
         if self.players < 2:
             raise ValueError("need at least 2 players")
         if (self.players - 1) * len(self.hand) > self.deck - len(self.seen) - len(self.hand):
             raise ValueError("not enough unseen cards for the opponents' hands")
 
     def table(self) -> np.ndarray:
-        return np.array(
-            [(r[-1], len(r), sum(int(BULLS[c]) for c in r)) for r in self.rows],
-            dtype=np.int64,
-        )
+        return rows_table(self.rows)
 
     def seen_mask(self) -> np.ndarray:
         mask = np.zeros(DECK + 1, dtype=np.bool_)
@@ -106,12 +111,13 @@ def play_round(agents: Sequence[Agent], seed: int, scores: Sequence[int] | None 
     penalty = [0] * n
     seen = {r[0] for r in rows}
     history: list[tuple[int, ...]] = []
+    past_rows: list[Rows] = []
 
     def observe(s: int) -> Observation:
         return Observation(
             rows=tuple(tuple(r) for r in rows), hand=tuple(hands[s]), seen=frozenset(seen),
             players=n, seat=s, scores=tuple(b + p for b, p in zip(base, penalty)),
-            history=tuple(history),
+            history=tuple(history), past_rows=tuple(past_rows),
         )
 
     for _ in range(HAND):
@@ -120,6 +126,7 @@ def play_round(agents: Sequence[Agent], seed: int, scores: Sequence[int] | None 
             hands[s].remove(c)  # raises on an illegal card
         seen.update(played)
         history.append(tuple(played))
+        past_rows.append(tuple(tuple(r) for r in rows))
         order = sorted(range(n), key=lambda s: played[s])
         for i, s in enumerate(order):
             pending = tuple(played[k] for k in order[i + 1 :])

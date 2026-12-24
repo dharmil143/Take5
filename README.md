@@ -44,26 +44,51 @@ independent exact solver on small decks.
 | Package | Responsibility |
 |---|---|
 | `take5/game` | Rules, true state, and the `Observation` agents receive |
-| `take5/opponents` | Random, lowest, highest, greedy, careful, planner policies |
-| `take5/belief` | Sampling of opponents' hidden hands |
+| `take5/opponents` | Simple policies, plus `strategic`, fitted to the solver's own evaluations |
+| `take5/belief` | Sampling of opponents' hidden hands, weighted by their past plays |
 | `take5/solver` | Rollout solver and explanations |
 | `take5/evaluation` | Duplicate-deal tournaments and statistics |
 
 ## How the solver decides
 
-1. Sample opponents' hands uniformly from unseen cards, and a policy for each.
+1. Sample a hand and a policy for each opponent, favouring guesses that explain
+   the cards they have already played.
 2. Try every candidate card in the same sampled worlds and play out the round.
-   Our own later moves use the `careful` policy, which never sees sampled hands.
+   Our own later moves use the `strategic` policy, which never sees sampled hands.
 3. Drop candidates more than 3 paired standard errors behind; spend the rest of
    the budget on the others.
 
 ## Known limits
 
-- Results are conditional on the assumed opponents (20% random, 30% greedy,
-  50% careful). No human data has been used.
-- Hands are sampled uniformly; opponents' past plays are not used as evidence.
+- Results are conditional on the assumed opponents (10% random, 20% greedy,
+  20% careful, 50% strategic). No human data has been used.
+- Past plays help a lot against opponents who resemble that mix, and much less
+  against others (see below).
+- `take5.advise` takes a single position, so it cannot use past plays.
 - The playout policy introduces a bias that a larger budget does not remove.
 - It minimises points, not the probability of winning from a given score.
+
+## Results so far
+
+4 players, 480 games per strategy, against opponents the solver does **not**
+model. Points per round relative to the first solver (`rollout-500` with the old
+settings); negative is better, with 95% intervals.
+
+| Solver | vs first solver | vs planner | ms per decision |
+|---|---|---|---|
+| Old settings, 1500 rollouts | -0.38 ± 0.29 | -0.67 ± 0.36 | 11 |
+| Strategic policy | -0.59 ± 0.32 | -0.53 ± 0.38 | 6 |
+| Strategic policy and past plays (default) | -0.84 ± 0.28 | -0.80 ± 0.37 | 14-18 |
+
+At similar computing time the default's edge over the old settings is not
+statistically established against these two opponents.
+
+All files in `results/` were made with the old settings as the default. To
+reproduce a plain `rollout-N` entry from them, use
+`rollout-N+mix=basic+base=careful+guesses=0`. Entries that name settings need
+the ones they omit filled in the same way.
+
+To refit the strategic policy: `python -m take5.opponents.fit`.
 
 Numba does not notice changes in *imported* compiled functions. After editing
 `kernel.py`, `rng.py`, `policies.py` or `sampler.py`, delete `__pycache__`:

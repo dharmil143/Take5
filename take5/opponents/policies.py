@@ -4,19 +4,28 @@
 """
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 from numba import njit
 
 from ..game.kernel import BULLS, DECK, END, LEN, PEN, ROW_CAP, cheapest_row, place, target_row
 from ..game.rng import rand_below
 
-RANDOM, LOWEST, HIGHEST, GREEDY, CAREFUL, PLANNER = range(6)
+RANDOM, LOWEST, HIGHEST, GREEDY, CAREFUL, PLANNER, STRATEGIC = range(7)
 POLICIES = {
     "random": RANDOM, "lowest": LOWEST, "highest": HIGHEST,
     "greedy": GREEDY, "careful": CAREFUL, "planner": PLANNER,
+    "strategic": STRATEGIC,
 }
 MEAN_BULLS = BULLS.sum() / DECK
 PLANNER_WEIGHT = 0.3
+
+# Fitted by take5.opponents.fit to the rollout solver's own card evaluations:
+# one row of weights per number of cards in hand. Lower score = better card.
+FEATURES = 16
+WEIGHTS_FILE = Path(__file__).with_name("strategic_weights.txt")
+WEIGHTS = np.loadtxt(WEIGHTS_FILE) if WEIGHTS_FILE.exists() else np.zeros((11, FEATURES))
 
 
 @njit(cache=True)
@@ -60,6 +69,43 @@ def one_turn_risk(table, card, hand, n, public, opponents):
 
 
 @njit(cache=True)
+def card_features(table, i, hand, n, public, opponents, out):
+    c = hand[i]
+    j = target_row(table, c)
+    low = table[j, END] if j >= 0 else 0
+    gap = public[c - 1] - public[low]
+    below = 0
+    for k in range(n):
+        if hand[k] < c:
+            below += 1
+            if hand[k] > low:
+                gap -= 1
+    rivals = opponents * gap / max(1, public[DECK] - n)  # expected cards landing before ours
+    x = c / DECK
+    crowd = opponents / 9.0
+    out[:] = 0.0
+    out[0] = one_turn_risk(table, c, hand, n, public, opponents)
+    out[1] = x
+    out[2] = x * x
+    out[3] = x * crowd
+    out[4] = x * x * crowd
+    out[5] = below / max(1, n - 1)
+    out[6] = BULLS[c]
+    if j < 0:
+        out[7] = 1.0
+        out[8] = table[cheapest_row(table), PEN]
+        out[9] = min(rivals, 3.0)
+    else:
+        room = ROW_CAP - table[j, LEN]
+        out[10] = room
+        out[11] = 1.0 if room == 0 else 0.0
+        out[12] = min(rivals, 6.0)
+        out[13] = min(rivals, 6.0) * room
+        out[14] = table[j, PEN]
+        out[15] = table[j, PEN] if room == 0 else 0.0
+
+
+@njit(cache=True)
 def select(policy, table, hand, n, public, opponents, rng):
     """Index into hand[:n] of the card this policy plays."""
     if n == 1:
@@ -67,6 +113,7 @@ def select(policy, table, hand, n, public, opponents, rng):
     if policy == RANDOM:
         return rand_below(rng, n)
     best, best_cost, best_gap = 0, 1e18, 0
+    feats = np.empty(FEATURES)
     for i in range(n):
         c = hand[i]
         j = target_row(table, c)
@@ -80,6 +127,11 @@ def select(policy, table, hand, n, public, opponents, rng):
                 cost = float(table[cheapest_row(table), PEN])
             else:
                 cost = float(table[j, PEN]) if table[j, LEN] == ROW_CAP else 0.0
+        elif policy == STRATEGIC:
+            card_features(table, i, hand, n, public, opponents, feats)
+            cost = 0.0
+            for k in range(FEATURES):
+                cost += WEIGHTS[n, k] * feats[k]
         else:
             cost = one_turn_risk(table, c, hand, n, public, opponents)
             if policy == PLANNER:

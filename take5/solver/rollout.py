@@ -13,10 +13,11 @@ from dataclasses import dataclass, field
 import numpy as np
 from numba import njit
 
-from ..belief.sampler import sample_hands
+from ..belief.sampler import sample_hands, sample_hands_weighted, sample_type
+from ..game.engine import rows_table
 from ..game.kernel import DECK, ROWS, place
-from ..game.rng import derive_seed, next_u64, rand_unit
-from ..opponents.policies import CAREFUL, POLICIES, public_counts, select
+from ..game.rng import derive_seed, next_u64
+from ..opponents.policies import POLICIES, public_counts, select
 
 
 @njit(cache=True)
@@ -51,7 +52,8 @@ def _playout(table, hands, n, seen, types, players, base, rng):
 
 
 @njit(cache=True)
-def _sample_world(hand, n, opp_n, seen, players, mix_ids, mix_cum, rng, hands, types):
+def _sample_world(hand, n, seen, players, mix_ids, mix_cum, past, rng, hands, types):
+    plays, tables, publics, guesses, slip = past
     pool = np.empty(DECK, dtype=np.int64)
     m = 0
     for c in range(1, DECK + 1):
@@ -63,17 +65,17 @@ def _sample_world(hand, n, opp_n, seen, players, mix_ids, mix_cum, rng, hands, t
             if not mine:
                 pool[m] = c
                 m += 1
-    sample_hands(pool, m, hands, players - 1, opp_n, rng)
+    if len(plays) > 0:
+        sample_hands_weighted(pool, m, hands, types, players - 1, n, mix_ids, mix_cum,
+                              plays, tables, publics, guesses, slip, rng)
+        return
+    sample_hands(pool, m, hands, players - 1, n, rng)
     for s in range(1, players):
-        u = rand_unit(rng)
-        k = 0
-        while k < len(mix_ids) - 1 and u >= mix_cum[k]:
-            k += 1
-        types[s] = mix_ids[k]
+        types[s] = sample_type(mix_ids, mix_cum, rng)
 
 
 @njit(cache=True)
-def eval_cards(table, hand, seen, players, mix_ids, mix_cum, base, seed, first, worlds, active):
+def eval_cards(table, hand, seen, players, mix_ids, mix_cum, past, base, seed, first, worlds, active):
     """(worlds, actions, 2) array of [penalty this turn, penalty later]."""
     n = len(hand)
     out = np.zeros((worlds, len(active), 2))
@@ -86,7 +88,7 @@ def eval_cards(table, hand, seen, players, mix_ids, mix_cum, base, seed, first, 
     for w in range(worlds):
         rng[0] = np.uint64(seed) + np.uint64(first + w) * np.uint64(0xD1342543DE82EF95)
         rng[0] = next_u64(rng)
-        _sample_world(hand, n, n, seen, players, mix_ids, mix_cum, rng, hands, types)
+        _sample_world(hand, n, seen, players, mix_ids, mix_cum, past, rng, hands, types)
         for s in range(1, players):
             i = select(types[s], table, hands[s], n, public, players - 1, rng)
             cards[s] = hands[s, i]
@@ -109,7 +111,7 @@ def eval_cards(table, hand, seen, players, mix_ids, mix_cum, base, seed, first, 
 
 
 @njit(cache=True)
-def eval_rows(table, hand, seen, card, pending, players, mix_ids, mix_cum, base, seed, first, worlds, active):
+def eval_rows(table, hand, seen, card, pending, players, mix_ids, mix_cum, past, base, seed, first, worlds, active):
     """Like eval_cards, but the action is which row `card` captures."""
     n = len(hand)
     out = np.zeros((worlds, len(active), 2))
@@ -120,7 +122,7 @@ def eval_rows(table, hand, seen, card, pending, players, mix_ids, mix_cum, base,
     for w in range(worlds):
         rng[0] = np.uint64(seed) + np.uint64(first + w) * np.uint64(0xD1342543DE82EF95)
         rng[0] = next_u64(rng)
-        _sample_world(hand, n, n, seen, players, mix_ids, mix_cum, rng, hands, types)
+        _sample_world(hand, n, seen, players, mix_ids, mix_cum, past, rng, hands, types)
         after = next_u64(rng)
         for a in range(len(active)):
             work[:] = hands
@@ -144,7 +146,10 @@ class Budget:
 BUDGETS = {
     "quick": Budget(500), "standard": Budget(5_000), "deep": Budget(50_000),
 }
-DEFAULT_MIX = {"random": 0.2, "greedy": 0.3, "careful": 0.5}
+MIXES = {
+    "basic": {"random": 0.2, "greedy": 0.3, "careful": 0.5},
+    "strong": {"random": 0.1, "greedy": 0.2, "careful": 0.2, "strategic": 0.5},
+}
 
 
 @dataclass(frozen=True)
@@ -191,20 +196,37 @@ class _Tally:
 
 
 class RolloutSolver:
-    def __init__(self, budget: str | Budget = "standard", mix: dict[str, float] | None = None,
-                 base: str = "careful", name: str | None = None):
+    def __init__(self, budget: str | Budget = "standard", mix: str | dict[str, float] = "strong",
+                 base: str = "strategic", guesses: int = 16, slip: float = 0.3, name: str | None = None):
+        """guesses > 0 weights sampled hands by opponents' past plays."""
         self.budget = BUDGETS[budget] if isinstance(budget, str) else budget
-        mix = mix or DEFAULT_MIX
+        mix = MIXES[mix] if isinstance(mix, str) else mix
         if min(mix.values()) < 0 or sum(mix.values()) <= 0:
             raise ValueError("opponent weights must be non-negative and not all zero")
         self._ids = np.array([POLICIES[k] for k in mix], dtype=np.int64)
         self._cum = np.cumsum(np.array(list(mix.values()), dtype=float)) / sum(mix.values())
         self._base = POLICIES[base]
         self.name = name or f"rollout-{budget if isinstance(budget, str) else self.budget.rollouts}"
+        self._guesses, self._slip = guesses, slip
         self._seed = 0
 
     def start_round(self, seed: int) -> None:
         self._seed = seed
+
+    def _past(self, obs):
+        """Opponents' plays (column 0 unused) with what they could see then."""
+        turns = len(obs.past_rows) if self._guesses else 0
+        others = [s for s in range(obs.players) if s != obs.seat]
+        plays = np.zeros((turns, obs.players), dtype=np.int64)
+        tables = np.zeros((turns, ROWS, 3), dtype=np.int64)
+        publics = np.zeros((turns, DECK + 1), dtype=np.int64)
+        seen = obs.seen_mask()
+        for t in reversed(range(turns)):
+            seen[list(obs.history[t])] = False
+            plays[t, 1:] = [obs.history[t][s] for s in others]
+            tables[t] = rows_table(obs.past_rows[t])
+            publics[t] = public_counts(seen)
+        return plays, tables, publics, self._guesses, self._slip
 
     def choose_card(self, obs) -> int:
         return obs.hand[0] if len(obs.hand) == 1 else self.decide_card(obs).action
@@ -219,8 +241,10 @@ class RolloutSolver:
         hand = np.array(obs.hand, dtype=np.int64)
         seed = np.uint64(derive_seed(self._seed, len(hand), 0))
 
+        past = self._past(obs)
+
         def run(first, worlds, active):
-            return eval_cards(table, hand, seen, obs.players, self._ids, self._cum,
+            return eval_cards(table, hand, seen, obs.players, self._ids, self._cum, past,
                               self._base, seed, first, worlds, active)
 
         return self._search("card", list(obs.hand), run)
@@ -231,8 +255,10 @@ class RolloutSolver:
         rest = np.array(sorted(pending), dtype=np.int64)
         seed = np.uint64(derive_seed(self._seed, len(hand), 1))
 
+        past = self._past(obs)
+
         def run(first, worlds, active):
-            return eval_rows(table, hand, seen, card, rest, obs.players, self._ids, self._cum,
+            return eval_rows(table, hand, seen, card, rest, obs.players, self._ids, self._cum, past,
                              self._base, seed, first, worlds, active)
 
         return self._search("row", list(range(ROWS)), run)

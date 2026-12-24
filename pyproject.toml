@@ -15,5 +15,8 @@ dev = ["pytest"]
 [tool.setuptools.packages.find]
 include = ["take5*"]
 
+[tool.setuptools.package-data]
+"take5.opponents" = ["*.txt"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
