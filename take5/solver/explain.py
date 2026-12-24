@@ -2,8 +2,9 @@
 from .rollout import Decision
 
 
-def explain(d: Decision) -> str:
-    label = (lambda a: f"row {a + 1}") if d.kind == "row" else (lambda a: f"card {a}")
+def reasons(d: Decision) -> list[str]:
+    """Plain sentences: the choice, its risk, and the margin over the runner-up."""
+    label = _labels(d)
     best = d.candidates[0]
     lines = [f"Choose {label(d.action)}: expected penalty {best.expected:.2f} for the rest of the "
              f"round ({best.now:.2f} this turn, {best.later:.2f} later)."]
@@ -20,6 +21,16 @@ def explain(d: Decision) -> str:
         lines.append(f"The closest alternative, {label(alt.action)}, is {alt.behind:.2f} worse{reason}.")
         if alt.behind < 2 * alt.behind_se:
             lines.append("That margin is within sampling error: treat them as near-equal.")
+    return lines
+
+
+def _labels(d: Decision):
+    return (lambda a: f"row {a + 1}") if d.kind == "row" else (lambda a: f"card {a}")
+
+
+def explain(d: Decision) -> str:
+    label = _labels(d)
+    lines = reasons(d)
     lines += ["", f"{'option':>9} {'expected':>9} {'now':>6} {'later':>6} {'take %':>7} {'behind':>14} {'worlds':>7}"]
     for c in d.candidates:
         lines.append(f"{label(c.action):>9} {c.expected:9.2f} {c.now:6.2f} {c.later:6.2f} "

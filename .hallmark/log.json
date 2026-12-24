@@ -1,0 +1,20 @@
+[
+ {
+  "scope": "app",
+  "shape": "app screen",
+  "theme": "hum",
+  "axes": "light/rounded-sans/chromatic-yellow",
+  "nav": "top bar with two tabs",
+  "signature": "four rows as pressed card stock on a sand mat",
+  "sections": [
+   "setup",
+   "table",
+   "advisor"
+  ],
+  "imagery": "none, the cards are the product",
+  "waived": [],
+  "prompt": "Take 5 card game against a solver, plus an advisor",
+  "date": "2026-12-24",
+  "mode": "build"
+ }
+]

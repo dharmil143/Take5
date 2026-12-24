@@ -17,6 +17,7 @@ include = ["take5*"]
 
 [tool.setuptools.package-data]
 "take5.opponents" = ["*.txt"]
+"take5.web" = ["static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

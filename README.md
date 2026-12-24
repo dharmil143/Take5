@@ -10,7 +10,25 @@ python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 ```
 
-## Ask about a position
+## Play in the browser
+
+```bash
+.venv/bin/python -m take5.web.server
+```
+
+This opens http://127.0.0.1:8765, which only this computer can reach. The first
+start compiles the solver and takes longer.
+
+- **Play:** 2 to 10 players, three opponent levels, and an *Ask the solver*
+  button. Ticking *Save finished games* appends each one to
+  `data/human_games.jsonl`, marking the turns where you asked for a hint.
+- **Advisor:** enter a real game's rows and your hand, then the cards revealed
+  each turn. It works out the rows and learns from what the others play.
+
+Games in progress are lost when the server stops. The font loads from
+Fontshare; offline, the page falls back to a system font.
+
+## Ask about a position in the terminal
 
 ```bash
 .venv/bin/python -m take5.advise --players 4 \
@@ -48,6 +66,7 @@ independent exact solver on small decks.
 | `take5/belief` | Sampling of opponents' hidden hands, weighted by their past plays |
 | `take5/solver` | Rollout solver and explanations |
 | `take5/evaluation` | Duplicate-deal tournaments and statistics |
+| `take5/web` | Local server, interactive sessions and the browser app |
 
 ## How the solver decides
 
@@ -64,7 +83,8 @@ independent exact solver on small decks.
   20% careful, 50% strategic). No human data has been used.
 - Past plays help a lot against opponents who resemble that mix, and much less
   against others (see below).
-- `take5.advise` takes a single position, so it cannot use past plays.
+- `take5.advise` takes a single position, so it cannot use past plays. The web
+  advisor can.
 - The playout policy introduces a bias that a larger budget does not remove.
 - It minimises points, not the probability of winning from a given score.
 
